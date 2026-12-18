@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relatórios Analíticos — Caixa</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6f9; margin: 0; padding: 24px; color: #0f172a; }
+    .card { max-width: 1120px; margin: 0 auto 20px; background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+    .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; align-items: end; }
+    input, select, button { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { background: #1b365d; color: #fff; font-weight: 600; cursor: pointer; border: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: #1b365d; color: #fff; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; margin-top: 18px; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="card no-print">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;">Relatórios Analíticos</h2>
+      <a href="index.html">Voltar ao Lançamento</a>
+    </div>
+    <div class="filters">
+      <div><label>Unidade</label><select id="unidade"><option value="98">Matriz (98)</option><option value="1">RV (1)</option><option value="2">Barra (2)</option><option value="3">SDB (3)</option><option value="4">PSB (4)</option></select></div>
+      <div><label>Ano</label><input id="ano" type="number" value="2026" /></div>
+      <div><label>Mês</label><input id="mes" type="number" min="1" max="12" value="12" /></div>
+      <div><label>Dia Inicial</label><input id="diaIni" type="number" min="1" max="31" value="1" /></div>
+      <div><label>Dia Final</label><input id="diaFim" type="number" min="1" max="31" value="31" /></div>
+      <div><label>Turno</label><select id="turno"><option>TODOS</option><option>Manhã</option><option>Tarde</option><option>Noite</option><option>Único</option></select></div>
+      <div><button id="btnBuscar">Atualizar</button></div>
+      <div><button id="btnExcel" style="background:#15803d;">Exportar Excel</button></div>
+      <div><button id="btnPdf" style="background:#b91c1c;">Exportar PDF</button></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <table id="tblResumo">
+      <thead><tr><th>Forma de Pagamento</th><th>Calculado</th><th>Maquininha</th><th>Diferença</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="charts">
+      <canvas id="chartBarras"></canvas>
+      <canvas id="chartLinha"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'COLE_AQUI_A_URL_DO_WEB_APP_APPS_SCRIPT';
+    let ultimoDados = null;
+    let chartBarras = null, chartLinha = null;
+
+    async function carregar() {
+      const sess = JSON.parse(sessionStorage.getItem('caixa_sess') || 'null');
+      if (!sess) return alert('Faça login em index.html primeiro.');
+
+      const params = new URLSearchParams({
+        action: 'relatorio',
+        token: sess.token,
+        unidade: document.getElementById('unidade').value,
+        ano: document.getElementById('ano').value,
+        mes: document.getElementById('mes').value,
+        diaIni: document.getElementById('diaIni').value,
+        diaFim: document.getElementById('diaFim').value,
+        turno: document.getElementById('turno').value
+      });
+
+      const res = await fetch(`${API_URL}?${params}`).then(r => r.json());
+      if (!res.ok) return alert(res.error);
+      ultimoDados = res;
+      renderTabelaECharts(res);
+    }
+
+    function renderTabelaECharts(res) {
+      const tbody = document.querySelector('#tblResumo tbody');
+      tbody.innerHTML = '';
+
+      let tCalc = 0, tMaq = 0, tDif = 0;
+      const labels = [], calcArr = [], maqArr = [];
+      const mapaDiaDif = new Map();
+
+      res.series.forEach(s => {
+        tCalc += s.calculado; tMaq += s.maquininha; tDif += s.diferenca;
+        labels.push(s.forma); calcArr.push(s.calculado); maqArr.push(s.maquininha);
+        s.porDia.forEach(d => mapaDiaDif.set(d.dia, (mapaDiaDif.get(d.dia) || 0) + d.diferenca));
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${s.forma}</td><td>${s.calculado.toFixed(2)}</td><td>${s.maquininha.toFixed(2)}</td><td>${s.diferenca.toFixed(2)}</td>`;
+        tbody.appendChild(tr);
+      });
+
+      const trTot = document.createElement('tr');
+      trTot.innerHTML = `<strong>TOTAL</strong><td><strong>${tCalc.toFixed(2)}</strong></td><td><strong>${tMaq.toFixed(2)}</strong></td><td><strong>${tDif.toFixed(2)}</strong></td>`;
+      tbody.appendChild(trTot);
+
+      if (chartBarras) chartBarras.destroy();
+      chartBarras = new Chart(document.getElementById('chartBarras'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Calculado', data: calcArr },
+            { label: 'Maquininha', data: maqArr }
+          ]
+        }
+      });
+
+      const diasOrdenados = [...mapaDiaDif.keys()].sort((a, b) => a - b);
+      if (chartLinha) chartLinha.destroy();
+      chartLinha = new Chart(document.getElementById('chartLinha'), {
+        type: 'line',
+        data: {
+          labels: diasOrdenados.map(d => `Dia ${d}`),
+          datasets: [{ label: 'Diferença Diária (Maq - Calc)', data: diasOrdenados.map(d => mapaDiaDif.get(d)) }]
+        }
+      });
+    }
+
+    document.getElementById('btnBuscar').addEventListener('click', carregar);
+
+    document.getElementById('btnExcel').addEventListener('click', () => {
+      if (!ultimoDados) return;
+      const rows = ultimoDados.series.map(s => ({
+        Forma: s.forma, Calculado: s.calculado, Maquininha: s.maquininha, Diferenca: s.diferenca
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Resumo');
+      XLSX.writeFile(wb, `${ultimoDados.tag}_relatorio.xlsx`);
+    });
+
+    document.getElementById('btnPdf').addEventListener('click', () => {
+      if (!ultimoDados) return;
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      doc.text(`Relatório de Caixa - ${ultimoDados.tag}`, 14, 16);
+      doc.autoTable({ html: '#tblResumo', startY: 22 });
+      doc.save(`${ultimoDados.tag}_relatorio.pdf`);
+    });
+
+    carregar();
+  </script>
+</body>
+</html>
